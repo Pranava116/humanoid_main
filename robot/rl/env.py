@@ -79,6 +79,8 @@ class WalkEnv:
         self.steps = 0
         self.command = np.zeros(3)
         self.last_action = np.zeros(self.n)
+        self.last_action2 = np.zeros(self.n)
+        self.prev_q_cmd = np.zeros(self.n)
         self.air_time = np.zeros(2)
         self.contact = np.ones(2, dtype=bool)
         self.foot_pos = np.zeros((2, 3))
@@ -109,7 +111,10 @@ class WalkEnv:
         act = replace(self.act0,
                       kp=self.act0.kp * _uniform(rng, r.get("kp_scale", [1, 1])),
                       torque_limit=self.act0.torque_limit * _uniform(rng, r.get("torque_scale", [1, 1])),
-                      backlash=math.radians(_uniform(rng, r.get("backlash_deg", [1.5, 1.5]))))
+                      backlash=math.radians(_uniform(rng, r.get("backlash_deg", [1.5, 1.5]))),
+                      max_speed=self.act0.max_speed * _uniform(rng, r.get("max_speed_scale", [1, 1])),
+                      deadband=math.radians(_uniform(rng, r.get("deadband_deg", [math.degrees(self.act0.deadband)] * 2))),
+                      lag_tau=_uniform(rng, r.get("lag_tau_ms", [self.act0.lag_tau * 1e3] * 2)) * 1e-3)
         self.b.apply_actuator_params(act)
         self.b.servo.params = act
         lat = _uniform(rng, act.latency_range) if r.get("latency", True) else act.latency_mean
@@ -162,6 +167,8 @@ class WalkEnv:
         self.steps = 0
         self._sample_command()
         self.last_action = np.zeros(self.n)
+        self.last_action2 = np.zeros(self.n)
+        self.prev_q_cmd = self.io.ready.copy()
         self.air_time = np.zeros(2)
         self.contact = np.ones(2, dtype=bool)
         self.foot_pos = np.array([self.d.xpos[f].copy() for f in self.feet])
@@ -199,6 +206,7 @@ class WalkEnv:
             self._sample_command()
 
         reward, terminated = self._reward(a)
+        self.last_action2 = self.last_action
         self.last_action = a
         truncated = self.steps >= self.max_steps
         info: Dict[str, Any] = {}
@@ -258,6 +266,9 @@ class WalkEnv:
         terms["torque"] = float(np.sum((tau / tau_max) ** 2))
         terms["torque_saturation"] = float(np.sum(np.maximum(np.abs(tau) / tau_max - 0.85, 0.0)))
         terms["action_rate"] = float(np.sum((a - self.last_action) ** 2))
+        terms["action_acc"] = float(np.sum((a - 2.0 * self.last_action + self.last_action2) ** 2))
+        terms["cmd_rate"] = float(np.sum(((np.asarray(q_cmd) - self.prev_q_cmd) / dt) ** 2))   # (rad/s)^2
+        self.prev_q_cmd = np.array(q_cmd, dtype=float)
 
         first_contact = feet & ~self.contact & (self.air_time > 0)
         self.air_time += dt

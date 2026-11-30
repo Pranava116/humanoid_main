@@ -3,7 +3,9 @@
 Observation (all available on the real robot, no encoders):
   history x [gravity in body frame (3), gyro * gyro_scale (3), last safe command - ready pose (n)]
   + command * cmd_scale (3) + gait clock (sin, cos)
-Action: one value per joint in [-1, 1]; target = ready pose + scale * action.
+Action: one value per joint in [-1, 1]; raw target = ready pose + scale * action, then a
+low-pass filter and a speed limit (rl.action.lowpass_hz / max_speed_dps) so real servos get
+smooth targets instead of 10-20 direction reversals a second. Same code in training and on the robot.
 
 Mirroring (training only): ``mirror_obs`` / ``mirror_action`` swap left and right (joint pairs
 with their mirror signs, lateral axes negated, gait clock shifted half a period). Training half
@@ -38,6 +40,12 @@ class PolicyIO:
         arms = ("shoulder", "arm", "elbow")
         self.scale = np.array([float(a.get("scale_arms", 0.25)) if any(k in n for k in arms)
                                else float(a.get("scale_legs", 0.5)) for n in self.names])
+        dt = 1.0 / float(cfg.get("control.loop.rate_hz", 50))
+        lp = float(a.get("lowpass_hz", 0.0) or 0.0)
+        self.alpha = 1.0 - math.exp(-2.0 * math.pi * lp * dt) if lp > 0 else 1.0
+        vmax = float(a.get("max_speed_dps", 0.0) or 0.0)
+        self.max_step = math.radians(vmax) * dt if vmax > 0 else math.inf
+        self.filt = self.ready.copy()        # last filtered target (the filter state)
         self.frames: Deque[np.ndarray] = deque(maxlen=self.history)
         self.phase = 0.0
         self.cfg = cfg
@@ -53,8 +61,9 @@ class PolicyIO:
         return 6 + self.n
 
     def reset(self, last_cmd: Optional[Sequence[float]] = None) -> None:
-        """Clear the history (filled with an upright, still robot at ``last_cmd``)."""
+        """Clear the history (filled with an upright, still robot at ``last_cmd``) and the filter."""
         q = self.ready if last_cmd is None else np.asarray(last_cmd, dtype=float)
+        self.filt = np.array(q, dtype=float)
         frame = np.concatenate([[0.0, 0.0, -1.0], np.zeros(3), q - self.ready])
         self.frames.clear()
         for _ in range(self.history):
@@ -76,9 +85,12 @@ class PolicyIO:
         return np.concatenate(list(self.frames) + [cmd, clock]).astype(np.float32)
 
     def targets(self, action: Sequence[float]) -> np.ndarray:
-        """Action in [-1, 1] -> joint targets (rad), before Safety."""
+        """Action in [-1, 1] -> joint targets (rad), before Safety. Call once per control tick."""
         a = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
-        return self.ready + self.scale * a
+        raw = self.ready + self.scale * a
+        step = self.alpha * (raw - self.filt)
+        self.filt = self.filt + np.clip(step, -self.max_step, self.max_step)
+        return self.filt.copy()
 
     # ---------------------------------------------------------------- mirroring
     def _mirror_maps(self) -> Any:

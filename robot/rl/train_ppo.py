@@ -83,6 +83,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--envs", type=int, help="parallel simulations (default rl.train.n_envs)")
     p.add_argument("--resume", action="store_true", help="continue from the last checkpoint")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out-dir", help="checkpoint folder (default rl.train.out_dir); --resume loads ppo.zip from here")
+    p.add_argument("--onnx", help="export the policy here (default rl.policy_file)")
     args = p.parse_args(argv)
 
     import torch
@@ -95,9 +97,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     cfg = load_config(args.config_dir)
     rl = cfg.section("rl")
     tr = rl.get("train", {}) or {}
-    out = cfg.path(str(tr.get("out_dir", "models/weights/rl")))
+    out = args.out_dir or cfg.path(str(tr.get("out_dir", "models/weights/rl")))
     os.makedirs(out, exist_ok=True)
-    onnx_path = cfg.path(str(rl.get("policy_file", "models/policies/walk.onnx")))
+    onnx_path = args.onnx or cfg.path(str(rl.get("policy_file", "models/policies/walk.onnx")))
     n_envs = args.envs or int(tr.get("n_envs", 8))
     total = int(args.steps or float(tr.get("total_steps", 5e7)))
     torch.set_num_threads(1)

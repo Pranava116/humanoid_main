@@ -11,7 +11,9 @@ import argparse
 import math
 import sys
 import time
-from typing import List, Optional
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
 
 
 EVAL_COMMANDS = [(0.0, 0.0, 0.0), (0.05, 0.0, 0.0), (0.1, 0.0, 0.0), (0.12, 0.0, 0.0), (-0.05, 0.0, 0.0),
@@ -24,6 +26,22 @@ def command_error(cmd, r) -> float:
     return lin + abs(r["yaw"] - cmd[2]) / 0.3 + (5.0 if r["fell"] else 0.0)
 
 
+def smoothness(q: Sequence[Sequence[float]], dt: float, min_step_deg: float = 0.3) -> Dict[str, float]:
+    """Jitter of a joint-target trajectory (ticks x joints, rad), averaged over joints.
+
+    reversals: direction changes per second per joint (steps below ``min_step_deg`` ignored);
+    speed: mean |target speed| in deg/s; peak: max |target speed| in deg/s.
+    """
+    d = np.diff(np.degrees(np.asarray(q, dtype=float)), axis=0)
+    if len(d) < 2:
+        return {"reversals": 0.0, "speed": 0.0, "peak": 0.0}
+    big = np.abs(d) > min_step_deg
+    flips = (np.sign(d[1:]) != np.sign(d[:-1])) & big[1:] & big[:-1]
+    secs = len(d) * dt
+    return {"reversals": float(flips.sum(axis=0).mean() / secs), "speed": float(np.abs(d).mean() / dt),
+            "peak": float(np.abs(d).max() / dt)}
+
+
 def run(env, policy, cmd, seconds: float, realtime: bool = False, seed: int = 0):
     """Run one command; returns dict with measured velocities and whether it fell."""
     obs, _ = env.reset(seed=seed)
@@ -32,9 +50,13 @@ def run(env, policy, cmd, seconds: float, realtime: bool = False, seed: int = 0)
     settle = 2.0
     fell, t, wall = False, 0.0, time.monotonic()
     xs = None
+    legs = [i for i, n in enumerate(env.io.names) if not any(k in n for k in ("shoulder", "arm", "elbow"))]
+    traj = []
     while t < seconds:
         obs, _, term, _, _ = env.step(policy.act(obs))
         t += env.dt
+        if t >= settle:
+            traj.append([env.safety.last[env.io.names[i]] for i in legs])
         if xs is None and t >= settle:
             xs = env.torso_pose()
         if term:
@@ -51,7 +73,8 @@ def run(env, policy, cmd, seconds: float, realtime: bool = False, seed: int = 0)
     c, s = math.cos(xs[2]), math.sin(xs[2])
     dx, dy = x1 - xs[0], y1 - xs[1]
     dyaw = (th1 - xs[2] + math.pi) % (2 * math.pi) - math.pi
-    return {"vx": (c * dx + s * dy) / dur, "vy": (-s * dx + c * dy) / dur, "yaw": dyaw / dur, "fell": fell, "t": t}
+    return {"vx": (c * dx + s * dy) / dur, "vy": (-s * dx + c * dy) / dur, "yaw": dyaw / dur, "fell": fell, "t": t,
+            **smoothness(traj, env.dt)}
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -64,6 +87,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--policy", help="ONNX file (default rl.policy_file)")
     p.add_argument("--json", help="with --eval: write the results here")
     p.add_argument("--seed", type=int, default=0, help="episode seed (which randomised physics / pushes)")
+    p.add_argument("--no-filter", action="store_true",
+                   help="action filter off (rl.action.lowpass_hz / max_speed_dps), for policies trained without it")
     p.add_argument("--config-dir")
     args = p.parse_args(argv)
 
@@ -74,19 +99,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     cfg = load_config(args.config_dir)
     policy = OnnxPolicy(args.policy or cfg.path(str(cfg.get("rl.policy_file"))))
     env = WalkEnv(cfg, seed=0, randomize=args.randomize, viewer=args.viewer and not args.eval)
+    if args.no_filter:
+        env.io.alpha, env.io.max_step = 1.0, math.inf
     if args.eval:
-        print(f"{'command (vx, vy, yaw)':>24} | {'measured':>24} | error | fell")
-        falls, errs, rows = 0, [], []
+        print(f"{'command (vx, vy, yaw)':>24} | {'measured':>24} | error | rev/s | deg/s | fell")
+        falls, errs, rows, revs = 0, [], [], []
         for cmd in EVAL_COMMANDS:
             r = run(env, policy, cmd, 12.0, seed=args.seed)
             falls += r["fell"]
             e = command_error(cmd, r)
             errs.append(e)
             rows.append({"cmd": list(cmd), **{k: float(v) for k, v in r.items()}, "error": e})
+            revs.append(r["reversals"])
             print(f"{str(cmd):>24} | {r['vx']:+.3f} {r['vy']:+.3f} {r['yaw']:+.2f}        | {e:5.2f} | "
-                  f"{'FELL at %.1fs' % r['t'] if r['fell'] else 'no'}")
+                  f"{r['reversals']:5.1f} | {r['speed']:5.0f} | {'FELL at %.1fs' % r['t'] if r['fell'] else 'no'}")
         score = sum(errs) / len(errs)
         print(f"falls: {falls}/{len(EVAL_COMMANDS)}   mean error: {score:.2f}  (0 = perfect, < 0.5 = good)")
+        print(f"leg jitter: {np.mean(revs):.1f} direction reversals/s per joint  (smooth for real servos: < 3)")
         if args.json:
             import json
             with open(args.json, "w") as f:

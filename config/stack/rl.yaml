@@ -21,6 +21,10 @@ obs:
 action:
   scale_legs: 0.5            # rad per unit action, around the ready pose
   scale_arms: 0.25
+  # Smooth targets for real MG996Rs (walk_v1 reversed each leg joint 10-20x/s and hit the 240 deg/s cap).
+  # The policy is trained WITH these, so change them only together with retraining. 0 = off (walk_v1.onnx).
+  lowpass_hz: 3.0            # first-order low-pass on the targets
+  max_speed_dps: 150         # target speed limit per joint (Safety's 240 deg/s stays as the outer limit)
   # Targets go through robot.core.safety.Safety (joint limits + speed limit) like on the robot.
 
 commands:                    # sampled per episode chunk
@@ -49,7 +53,9 @@ rewards:                     # per control tick; summed and multiplied by dt
   height: -10.0              # (z - ready height)^2
   torque: -0.02              # sum (tau / tau_max)^2
   torque_saturation: -0.3    # sum relu(|tau| / tau_max - 0.85)
-  action_rate: -0.02
+  action_rate: -0.2          # sum (a - a_prev)^2
+  action_acc: -0.2           # sum (a - 2 a_prev + a_prev2)^2: direction reversals
+  cmd_rate: -0.01            # sum (target speed rad/s)^2 after the filter: slower, gentler servos
   feet_air_time: 4.0         # reward steps of about air_time_target when moving
   air_time_target: 0.2       # s
   feet_slip: -0.5
@@ -72,6 +78,9 @@ randomize:
   torque_scale: [0.95, 1.1]  # below ~0.95 one-leg stance is impossible at 3 kg
   latency: true              # uniform in actuator.yaml latency_ms
   backlash_deg: [0.5, 2.5]
+  max_speed_scale: [0.5, 1.0]   # loaded servo / sagging 6 V supply is slower than the datasheet
+  deadband_deg: [0.5, 2.5]
+  lag_tau_ms: [20.0, 60.0]
   push_every_s: [3.0, 6.0]
   push_velocity: 0.15        # m/s random xy kick to the torso
 

@@ -31,9 +31,24 @@ def test_policy_io_shapes_and_targets(cfg):
     assert obs.shape == (io.obs_dim,) and obs.dtype == np.float32
     assert obs[-5] == pytest.approx(0.5)                     # vx * cmd_scale 5
     assert np.allclose(io.targets(np.zeros(16)), io.ready)
+    io.alpha, io.max_step = 1.0, float("inf")              # filter off: target = ready + scale * action
     t = io.targets(np.full(16, 9.0))                        # actions are clipped to [-1, 1]
     assert np.allclose(t, io.ready + io.scale)
     assert ready_pose(cfg)["R_knee"] > 0.3                  # ready = knees bent
+
+
+def test_policy_io_action_filter(cfg):
+    """Low-pass + speed limit: a full-scale step reaches the target gradually, never faster than the cap."""
+    io = PolicyIO(cfg, ready_pose(cfg))
+    assert 0.0 < io.alpha < 1.0 and np.isfinite(io.max_step)
+    steps = [io.targets(np.ones(16)) for _ in range(100)]
+    d = np.diff(np.vstack([io.ready] + steps), axis=0)
+    assert np.all(np.abs(d) <= io.max_step + 1e-12)
+    assert np.allclose(steps[-1], io.ready + io.scale, atol=1e-3)
+    flip = [io.targets(np.ones(16) * (1 if k % 2 else -1)) for k in range(50)]    # bang-bang input
+    assert np.ptp(np.vstack(flip[25:]), axis=0).max() < 0.2 * np.ptp([-1, 1]) * io.scale.max()
+    io.reset(io.ready)
+    assert np.allclose(io.filt, io.ready)
 
 
 def test_policy_io_history_and_clock(cfg):
@@ -190,3 +205,13 @@ def test_shipped_policy_walks_and_goes_to_a_point(cfg):
         assert not term
     assert done
     env.close()
+
+
+def test_smoothness_counts_reversals():
+    from robot.rl.play import smoothness
+    t = np.arange(0, 2, 0.02)
+    smooth = np.radians(20) * np.sin(2 * np.pi * 1.0 * t)[:, None]        # 1 Hz: 2 reversals/s
+    jitter = smooth + np.radians(3) * ((np.arange(len(t)) % 2) * 2 - 1)[:, None]   # +-3 deg every tick
+    s, j = smoothness(smooth, 0.02), smoothness(jitter, 0.02)
+    assert s["reversals"] < 1.0                                  # smooth turnarounds are not jitter
+    assert j["reversals"] > 20 and j["speed"] > s["speed"]
