@@ -22,6 +22,21 @@ walk:                      # static (quasi-static) gait: CoM over the stance foo
   hold_step: 0.3           # pause after lift / swing / lower
   touchdown: 0.0           # swing foot target this far below the floor (0 was most stable in sim)
 
+zmp:                       # LIPM + ZMP preview control walker (robot/motion/zmp.py, behavior.walking.controller: zmp)
+                           # values from a sim search (tools/zmp_walk.py): most stable, but slow (~1 cm/s) open loop
+  t_ss: 0.5                # single support (one foot up)
+  t_ds: 0.5                # double support between steps
+  t_start: 0.8             # first weight shift from standing
+  t_end: 0.8               # last weight shift back to the middle
+  settle_s: 0.5
+  max_step: 0.03           # foot advance per step -> max speed max_step / (t_ss + t_ds)
+  max_side: 0.03
+  step_height: 0.045       # commanded; the soft stance leg sags, the foot really lifts ~1/3 of this in sim
+  swing_roll_deg: 5.0
+  zmp_inset: 0.035         # ZMP this far inside the sole centre (less side sway; 0.01 tipped over in sim)
+  preview_s: 1.2           # how far ahead the controller looks
+  com_height: 0.0          # 0 = from the URDF (~0.34 m)
+
 side_step:
   width: 0.03              # lateral foot travel per step
   step_height: 0.02

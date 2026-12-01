@@ -57,6 +57,7 @@ robot/motion/
   interp.py player.py      minjerk/smoothstep; MotionPlayer (blends from the current pose, loops)
   ik.py walkgen.py         leg IK + CoM model; static walk / side step / shuffle turn generators
   library.py               named motions (json in motions/ overrides generated)
+  zmp.py                   LIPM + ZMP preview control walker (behavior.walking.controller: zmp; tools/zmp_walk.py)
   mirror.py                L/R mirror signs from URDF axes
   studio.py play.py        Gait Studio v2, play one motion (--report in sim)
 robot/behavior/

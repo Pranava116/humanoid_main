@@ -73,8 +73,12 @@ class BehaviorFSM(Controller):
         self.queue = queue or CommandQueue()
         self.player = MotionPlayer(cfg.joints, library.interp, float(cfg.get("motion.blend_s", 0.8)))
         if walker is None:
-            from robot.rl.runner import make_walker     # behavior.walking.controller: rl
-            walker = make_walker(cfg, library, self.player)
+            if str(cfg.get("behavior.walking.controller", "keyframe")).lower() == "zmp":
+                from robot.motion.zmp import ZmpWalker   # LIPM + ZMP preview control
+                walker = ZmpWalker(cfg, library, self.player)
+            else:
+                from robot.rl.runner import make_walker  # behavior.walking.controller: rl
+                walker = make_walker(cfg, library, self.player)
         self.walker = walker or KeyframeWalker(cfg, library, self.player)
         self.follow = follow
         self.say = say or (lambda text: log.info("say: %s", text))
