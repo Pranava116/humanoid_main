@@ -172,6 +172,7 @@ class ZmpWalker(Walker):
         self._active = False
         self._last: Dict[str, float] = dict(self.ready)
         self._pending: Optional[np.ndarray] = None
+        self._phase = 0.0
         log.info("zmp walker: CoM height %.3f m, preview %.1f s, step %.2f s", self.zc,
                  self.p.preview_s, self.p.t_ss + self.p.t_ds)
 
@@ -186,6 +187,16 @@ class ZmpWalker(Walker):
             return "none"
         m = gait_mode(*self.cmd, self.turn_threshold, self.side_threshold)
         return "zmp:" + ("stand" if m == "none" else m)
+
+    @property
+    def phase(self) -> float:
+        """Stride phase in [0, 1): the R foot swings around 0.25, the L foot around 0.75 (the RL clock's
+        convention). Frozen while standing."""
+        if not self._active:
+            return self._phase
+        T = self.p.t_ss + self.p.t_ds
+        mid_r = self._t0(0 if self.first == "R" else 1) + 0.5 * self.p.t_ss
+        return (0.25 + (self.t - mid_r) / (2 * T)) % 1.0
 
     def command(self, vx: float, vy: float, yaw: float) -> None:
         cmd = np.array([vx, vy, yaw], dtype=float)
@@ -328,6 +339,7 @@ class ZmpWalker(Walker):
         com = (self.ctl[0].step(ref[:, 0]), self.ctl[1].step(ref[:, 1]))
         pose = self._pose(com)
         self._last = pose
+        self._phase = self.phase
         if self.end_t is not None and self.t >= self.end_t + p.settle_s:
             self._finish(pose)
         return pose

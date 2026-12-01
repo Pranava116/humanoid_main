@@ -1,0 +1,39 @@
+# config/stack/rl_residual.yaml — ZMP base gait + RL corrections (behavior.walking.controller: zmp_rl).
+#
+# Only the DIFFERENCES from rl.yaml (merged over it by robot.rl.obs.rl_section). The ZMP walker
+# (robot/motion/zmp.py, motion.zmp) plans the footsteps and CoM; the policy sees its targets and
+# stride phase and adds a small correction. Separate policy file: walk.onnx (RL v4) is untouched.
+#   train: ~/.venvs/humanoid-train/bin/python -m robot.rl.train_ppo --section rl_residual
+#   watch: .venv/bin/mjpython -m robot.rl.play --section rl_residual --viewer --cmd 0.05,0,0
+
+residual: true
+policy_file: models/policies/walk_residual.onnx
+
+base:                        # motion.zmp overrides for the base gait (RL fixes balance, so a livelier gait)
+  t_ss: 0.45
+  t_ds: 0.2
+  t_start: 0.6
+  t_end: 0.6
+  settle_s: 0.3
+  max_step: 0.04             # -> 0.062 m/s max
+  max_side: 0.03
+  step_height: 0.035
+  swing_roll_deg: 3.0
+  zmp_inset: 0.03
+
+action:
+  scale_legs: 0.15           # rad per unit action around the base (~8.6 deg)
+  scale_arms: 0.1
+
+commands:
+  vx: [-0.04, 0.065]
+  vy: [-0.03, 0.03]
+  yaw: [0.0, 0.0]            # no turning (no hip yaw joint)
+  small_cutoff: [0.01, 0.01, 0.1]
+
+rewards:
+  residual: -1.0             # sum (target - base)^2: stay close to the planned gait
+
+train:
+  total_steps: 40000000
+  out_dir: models/weights/rl_residual

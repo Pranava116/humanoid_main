@@ -7,6 +7,10 @@ Action: one value per joint in [-1, 1]; raw target = ready pose + scale * action
 low-pass filter and a speed limit (rl.action.lowpass_hz / max_speed_dps) so real servos get
 smooth targets instead of 10-20 direction reversals a second. Same code in training and on the robot.
 
+Residual mode (config section with ``residual: true``, e.g. rl_residual.yaml): a base gait (the
+ZMP walker) gives targets every tick; the observation also holds base - ready pose, and the action is
+a small correction around the base instead of around the ready pose.
+
 Mirroring (training only): ``mirror_obs`` / ``mirror_action`` swap left and right (joint pairs
 with their mirror signs, lateral axes negated, gait clock shifted half a period). Training half
 the episodes mirrored makes the policy left/right symmetric, so it cannot settle on a one-legged gait.
@@ -14,6 +18,7 @@ the episodes mirrored makes the policy left/right symmetric, so it cannot settle
 
 from __future__ import annotations
 
+import copy
 import math
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Sequence
@@ -23,11 +28,25 @@ import numpy as np
 from robot.config import Config
 
 
-class PolicyIO:
-    """Builds observations and turns actions into joint targets (stateful: history + clock)."""
+def _merge(base: Dict[str, Any], over: Dict[str, Any]) -> Dict[str, Any]:
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
+    return out
 
-    def __init__(self, cfg: Config, ready_pose: Dict[str, float]) -> None:
-        rl = cfg.section("rl")
+
+def rl_section(cfg: Config, section: str = "rl") -> Dict[str, Any]:
+    """RL settings: config section ``section`` merged over ``rl`` (rl_residual.yaml only lists differences)."""
+    rl = cfg.section("rl")
+    return rl if section == "rl" else _merge(rl, cfg.section(section))
+
+
+class PolicyIO:
+    """Builds observations and turns actions into joint targets (stateful: history + clock + filter)."""
+
+    def __init__(self, cfg: Config, ready_pose: Dict[str, float], section: str = "rl") -> None:
+        rl = rl_section(cfg, section)
+        self.residual = bool(rl.get("residual", False))
         o = rl.get("obs", {}) or {}
         a = rl.get("action", {}) or {}
         self.names: List[str] = list(cfg.joints.names)
@@ -54,7 +73,7 @@ class PolicyIO:
 
     @property
     def obs_dim(self) -> int:
-        return self.history * (6 + self.n) + 3 + 2
+        return self.history * (6 + self.n) + (self.n if self.residual else 0) + 3 + 2
 
     @property
     def frame_dim(self) -> int:
@@ -74,20 +93,24 @@ class PolicyIO:
         self.phase = (self.phase + dt / self.period) % 1.0
 
     def observe(self, gravity: Sequence[float], gyro: Sequence[float], last_cmd: Sequence[float],
-                command: Sequence[float]) -> np.ndarray:
-        """Push one frame and return the full observation (float32)."""
+                command: Sequence[float], base: Optional[Sequence[float]] = None) -> np.ndarray:
+        """Push one frame and return the full observation (float32). ``base``: base gait targets (residual)."""
         frame = np.concatenate([np.asarray(gravity, dtype=float),
                                 np.asarray(gyro, dtype=float) * self.gyro_scale,
                                 np.asarray(last_cmd, dtype=float) - self.ready])
         self.frames.append(frame)
         clock = [math.sin(2 * math.pi * self.phase), math.cos(2 * math.pi * self.phase)]
         cmd = np.asarray(command, dtype=float) * self.cmd_scale
-        return np.concatenate(list(self.frames) + [cmd, clock]).astype(np.float32)
+        extra = [np.asarray(self.ready if base is None else base, dtype=float) - self.ready] if self.residual else []
+        return np.concatenate(list(self.frames) + extra + [cmd, clock]).astype(np.float32)
 
-    def targets(self, action: Sequence[float]) -> np.ndarray:
-        """Action in [-1, 1] -> joint targets (rad), before Safety. Call once per control tick."""
+    def targets(self, action: Sequence[float], base: Optional[Sequence[float]] = None) -> np.ndarray:
+        """Action in [-1, 1] -> joint targets (rad), before Safety. Call once per control tick.
+
+        Around the ready pose, or around ``base`` (the base gait's targets) in residual mode."""
         a = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
-        raw = self.ready + self.scale * a
+        center = self.ready if base is None else np.asarray(base, dtype=float)
+        raw = center + self.scale * a
         step = self.alpha * (raw - self.filt)
         self.filt = self.filt + np.clip(step, -self.max_step, self.max_step)
         return self.filt.copy()
@@ -128,6 +151,9 @@ class PolicyIO:
             o[s:s + 6] = o[s:s + 6] * lat
             o[s + 6:s + f] = self.mirror_joints(o[s + 6:s + f])
         c = self.history * f
+        if self.residual:
+            o[c:c + self.n] = self.mirror_joints(o[c:c + self.n])
+            c += self.n
         o[c + 1] = -o[c + 1]                                  # vy
         o[c + 2] = -o[c + 2]                                  # yaw rate
         o[c + 3:c + 5] = -o[c + 3:c + 5]                      # sin, cos of phase + 1/2

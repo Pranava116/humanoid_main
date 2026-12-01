@@ -75,6 +75,7 @@ robot/rl/                  RL walking (M6). Python 3.9 except train_ppo.py (trai
   env.py                   WalkEnv on SimBackend + Safety (same path as the robot), rewards, domain randomisation
   train_ppo.py             PPO (stable-baselines3), parallel sims, exports models/policies/walk.onnx
   policy.py runner.py      OnnxPolicy; RLWalker (Walker interface; behavior.walking.controller: rl)
+  residual.py              ZMP base gait + RL corrections (controller: zmp_rl, config rl_residual.yaml over rl.yaml)
   play.py goto.py          watch / evaluate the policy; walk to x,y waypoints (sim pose)
 robot/interface/
   bus.py                   Link (ZmqLink | LocalLink) for clients, LinkServer in the robot process

@@ -89,16 +89,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--seed", type=int, default=0, help="episode seed (which randomised physics / pushes)")
     p.add_argument("--no-filter", action="store_true",
                    help="action filter off (rl.action.lowpass_hz / max_speed_dps), for policies trained without it")
+    p.add_argument("--section", default="rl", help="rl (default) or rl_residual (ZMP base gait + corrections)")
     p.add_argument("--config-dir")
     args = p.parse_args(argv)
 
     from robot.config import load_config
     from robot.rl.env import WalkEnv
+    from robot.rl.obs import rl_section
     from robot.rl.policy import OnnxPolicy
 
     cfg = load_config(args.config_dir)
-    policy = OnnxPolicy(args.policy or cfg.path(str(cfg.get("rl.policy_file"))))
-    env = WalkEnv(cfg, seed=0, randomize=args.randomize, viewer=args.viewer and not args.eval)
+    policy = OnnxPolicy(args.policy or cfg.path(str(rl_section(cfg, args.section).get("policy_file"))))
+    env = WalkEnv(cfg, seed=0, randomize=args.randomize, viewer=args.viewer and not args.eval, section=args.section)
     if args.no_filter:
         env.io.alpha, env.io.max_step = 1.0, math.inf
     if args.eval:

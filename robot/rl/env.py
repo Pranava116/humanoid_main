@@ -21,7 +21,7 @@ import numpy as np
 from robot.config import Config
 from robot.core.safety import Safety
 from robot.hal.actuator_model import delay_steps
-from robot.rl.obs import PolicyIO, ready_pose
+from robot.rl.obs import PolicyIO, ready_pose, rl_section
 
 
 def _uniform(rng: np.random.Generator, lo_hi: Any) -> float:
@@ -33,11 +33,12 @@ class WalkEnv:
     """Gym-style API: ``reset() -> (obs, info)``, ``step(a) -> (obs, reward, terminated, truncated, info)``."""
 
     def __init__(self, cfg: Config, seed: Optional[int] = None, randomize: bool = True,
-                 viewer: bool = False) -> None:
+                 viewer: bool = False, section: str = "rl") -> None:
+        """``section``: rl (policy around the ready pose) or rl_residual (corrections on the ZMP base gait)."""
         from robot.hal.sim import SimBackend
 
         self.cfg = cfg
-        rl = cfg.section("rl")
+        rl = rl_section(cfg, section)
         self.rl = rl
         self.randomize = randomize
         self.rng = np.random.default_rng(seed)
@@ -47,8 +48,15 @@ class WalkEnv:
         self.m, self.d = self.b.model, self.b.data
         self.safety = Safety.from_config(cfg)
         self.ready = ready_pose(cfg)
-        self.io = PolicyIO(cfg, self.ready)
+        self.io = PolicyIO(cfg, self.ready, section)
         self.n = self.io.n
+        self.base = None                                  # ZmpBase in residual mode
+        if self.io.residual:
+            from robot.motion.library import MotionLibrary
+            from robot.rl.residual import ZmpBase
+            self.base = ZmpBase(cfg, MotionLibrary(cfg), section)
+        self.base_q = self.io.ready.copy()                # base gait targets for the next step
+        self.base_used = self.base_q.copy()
         self.max_steps = int(round(float(rl.get("episode_s", 20.0)) / self.dt))
         self.w: Dict[str, float] = {k: float(v) for k, v in (rl.get("rewards") or {}).items()}
 
@@ -138,11 +146,17 @@ class WalkEnv:
             cut = np.array(c.get("small_cutoff", [0.0, 0.0, 0.0]), dtype=float)
             self.command[np.abs(self.command) < cut] = 0.0
         self.next_cmd_at = self.steps * self.dt + float(c.get("resample_s", 4.0))
+        self._command_base()
+
+    def _command_base(self) -> None:
+        if self.base is not None:
+            self.base.command(float(self.command[0]), float(self.command[1]))
 
     def set_command(self, vx: float, vy: float, yaw: float) -> None:
         """Fix the command (play / goto); disables resampling."""
         self.command = np.array([vx, vy, yaw], dtype=float)
         self.next_cmd_at = math.inf
+        self._command_base()
 
     # ---------------------------------------------------------------- reset / step
     def _feet_on_floor(self) -> None:
@@ -165,6 +179,10 @@ class WalkEnv:
         self.io.reset()
         self.io.phase = float(self.rng.random())
         self.steps = 0
+        if self.base is not None:
+            self.base.reset(self.ready)
+            self.base_q = self.io.ready.copy()
+            self.io.phase = self.base.phase
         self._sample_command()
         self.last_action = np.zeros(self.n)
         self.last_action2 = np.zeros(self.n)
@@ -185,14 +203,16 @@ class WalkEnv:
             grav = grav + self.rng.normal(0, float(nz.get("gravity", 0.0)), 3)
             gyro = gyro + self.rng.normal(0, float(nz.get("gyro", 0.0)), 3)
         last = self.io.from_dict(self.safety.last)
-        obs = self.io.observe(grav, gyro, last, self.command)
+        obs = self.io.observe(grav, gyro, last, self.command, base=self.base_q if self.base is not None else None)
         return self.io.mirror_obs(obs) if self.mirrored else obs
 
     def step(self, action: Any) -> Tuple[np.ndarray, float, bool, bool, dict]:
         a = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
         if self.mirrored:
             a = self.io.mirror_action(a)
-        safe = self.safety.filter(self.io.to_dict(self.io.targets(a)), self.dt)
+        base = self.base_q if self.base is not None else None
+        safe = self.safety.filter(self.io.to_dict(self.io.targets(a, base=base)), self.dt)
+        self.base_used = self.base_q.copy()
         self.b.set_joint_targets(safe)
         t = self.steps * self.dt
         if t >= self.push_at:
@@ -201,6 +221,9 @@ class WalkEnv:
             self.push_at = t + _uniform(self.rng, self.push_range)
         self.b.step(self.dt)
         self.io.advance_clock(self.dt)
+        if self.base is not None:                          # next tick's base targets and stride phase
+            self.base_q = self.io.from_dict(self.base.tick(self.dt))
+            self.io.phase = self.base.phase
         self.steps += 1
         if self.steps * self.dt >= self.next_cmd_at:
             self._sample_command()
@@ -267,6 +290,7 @@ class WalkEnv:
         terms["torque_saturation"] = float(np.sum(np.maximum(np.abs(tau) / tau_max - 0.85, 0.0)))
         terms["action_rate"] = float(np.sum((a - self.last_action) ** 2))
         terms["action_acc"] = float(np.sum((a - 2.0 * self.last_action + self.last_action2) ** 2))
+        terms["residual"] = float(np.sum((np.asarray(q_cmd) - self.base_used) ** 2)) if self.base is not None else 0.0
         terms["cmd_rate"] = float(np.sum(((np.asarray(q_cmd) - self.prev_q_cmd) / dt) ** 2))   # (rad/s)^2
         self.prev_q_cmd = np.array(q_cmd, dtype=float)
 
@@ -314,7 +338,7 @@ class WalkEnv:
         self.b.close()
 
 
-def obs_action_dims(cfg: Config) -> List[int]:
+def obs_action_dims(cfg: Config, section: str = "rl") -> List[int]:
     """[obs_dim, act_dim] without building a simulator."""
-    io = PolicyIO(cfg, cfg.joints.default_pose())
+    io = PolicyIO(cfg, cfg.joints.default_pose(), section)
     return [io.obs_dim, io.n]

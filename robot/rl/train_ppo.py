@@ -4,6 +4,7 @@ Needs the training venv (Python >= 3.10, see robot/rl/requirements-train.txt):
   ~/.venvs/humanoid-train/bin/python -m robot.rl.train_ppo                 # full run (config/stack/rl.yaml)
   ~/.venvs/humanoid-train/bin/python -m robot.rl.train_ppo --steps 2e6     # quick try
   ~/.venvs/humanoid-train/bin/python -m robot.rl.train_ppo --resume        # continue the last run
+  ~/.venvs/humanoid-train/bin/python -m robot.rl.train_ppo --section rl_residual   # ZMP + RL corrections
 Progress: tensorboard --logdir models/weights/rl/tb
 
 Writes models/weights/rl/{ppo.zip, vecnorm.pkl} (checkpoints) and the policy for the robot,
@@ -19,7 +20,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 
-def make_gym_env(rank: int, seed: int, config_dir: Optional[str]):
+def make_gym_env(rank: int, seed: int, config_dir: Optional[str], section: str = "rl"):
     """Factory for SubprocVecEnv: one WalkEnv per process."""
     def _init():
         import gymnasium as gym
@@ -32,7 +33,7 @@ def make_gym_env(rank: int, seed: int, config_dir: Optional[str]):
             metadata: Dict[str, Any] = {}
 
             def __init__(self) -> None:
-                self.env = WalkEnv(load_config(config_dir), seed=seed + rank)
+                self.env = WalkEnv(load_config(config_dir), seed=seed + rank, section=section)
                 hi = np.full(self.env.obs_dim, np.inf, dtype=np.float32)
                 self.observation_space = gym.spaces.Box(-hi, hi, dtype=np.float32)
                 one = np.ones(self.env.act_dim, dtype=np.float32)
@@ -83,6 +84,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--envs", type=int, help="parallel simulations (default rl.train.n_envs)")
     p.add_argument("--resume", action="store_true", help="continue from the last checkpoint")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--section", default="rl", help="rl (default) or rl_residual (ZMP base gait + corrections)")
     p.add_argument("--out-dir", help="checkpoint folder (default rl.train.out_dir); --resume loads ppo.zip from here")
     p.add_argument("--onnx", help="export the policy here (default rl.policy_file)")
     args = p.parse_args(argv)
@@ -93,9 +95,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor, VecNormalize
 
     from robot.config import load_config
+    from robot.rl.obs import rl_section
 
     cfg = load_config(args.config_dir)
-    rl = cfg.section("rl")
+    rl = rl_section(cfg, args.section)
     tr = rl.get("train", {}) or {}
     out = args.out_dir or cfg.path(str(tr.get("out_dir", "models/weights/rl")))
     os.makedirs(out, exist_ok=True)
@@ -104,7 +107,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     total = int(args.steps or float(tr.get("total_steps", 5e7)))
     torch.set_num_threads(1)
 
-    venv = SubprocVecEnv([make_gym_env(i, args.seed * 1000, args.config_dir) for i in range(n_envs)],
+    venv = SubprocVecEnv([make_gym_env(i, args.seed * 1000, args.config_dir, args.section) for i in range(n_envs)],
                          start_method="spawn")
     venv = VecMonitor(venv)
     zip_path, norm_path = os.path.join(out, "ppo.zip"), os.path.join(out, "vecnorm.pkl")
