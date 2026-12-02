@@ -9,6 +9,11 @@
 #   tools/walk_pi.sh hang       # only: walk in the air (robot HANGING)
 #   tools/walk_pi.sh walk [vx] [seconds]   # only: walk on the floor (hold it with a string)
 #
+# Which walker (default: behavior.walking.controller, rl = RL v4):
+#   WALKER=zmp    tools/walk_pi.sh hang     # LIPM/ZMP preview control, no IMU needed
+#   WALKER=zmp_rl tools/walk_pi.sh hang     # ZMP + RL corrections
+#   HANG_VX=0.03  tools/walk_pi.sh hang     # hang-test speed (default 0.06; ZMP max ~0.03)
+#
 # Keys while the robot runs: space = freeze, space again = limp, q = quit.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -80,12 +85,13 @@ print('  pulse YES but nothing moved -> servo POWER: 6 V on the V+ screw termina
 
 imu()   { echo "== IMU mounting: hold the robot in your hands"; $PY tools/imu_setup.py; }
 signs() { echo "== servo directions: robot must HANG, feet off the ground"; $PY tools/calibrate_signs.py --backend real; }
-hang()  { echo "== walk in the air: robot must HANG"; $PY -m robot.run --backend real $NO_IMU --at "5:walk:vx=0.06,duration=8" --duration 18; }
+WALKER_ARG=""; [ -n "${WALKER:-}" ] && WALKER_ARG="--walker $WALKER"   # WALKER=zmp tools/walk_pi.sh hang
+hang()  { echo "== walk in the air (${WALKER:-config} walker): robot must HANG"; $PY -m robot.run --backend real $NO_IMU $WALKER_ARG --at "5:walk:vx=${HANG_VX:-0.06},duration=8" --duration 18; }
 walk() {
     local vx="${1:-0.06}" secs="${2:-10}"
     if [ -n "$NO_IMU" ]; then bad "no IMU: floor walking is not safe without it"; return 1; fi
     echo "== walk on the floor at $vx m/s for $secs s: hold it with a string from above"
-    $PY -m robot.run --backend real --at "5:walk:vx=$vx,duration=$secs" --duration "$((secs + 10))"
+    $PY -m robot.run --backend real $WALKER_ARG --at "5:walk:vx=$vx,duration=$secs" --duration "$((secs + 10))"
 }
 
 case "${1:-all}" in

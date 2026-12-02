@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from robot.behavior.commands import Command
 from robot.behavior.runtime import RobotRuntime
+from robot.config import load_config
 from robot.cli import add_common_args, backend_from_args, realtime_from_args, setup_logging
 from robot.core.app import HoldPose, RobotApp
 from robot.core.keyboard import Keyboard
@@ -117,6 +118,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--status-every", type=float, default=1.0, help="print a status line every N s (0 = off)")
     p.add_argument("--controller", choices=("fsm", "hold"), default="fsm",
                    help="fsm = behaviour state machine (default), hold = just hold the stand pose (M1)")
+    p.add_argument("--walker", choices=("rl", "zmp", "zmp_rl", "keyframe"),
+                   help="walking controller (default behavior.walking.controller): rl = RL v4, zmp = LIPM/ZMP "
+                        "preview control, zmp_rl = ZMP + RL corrections, keyframe = static walk")
     p.add_argument("--no-link", action="store_true", help="do not open the network link (ZeroMQ)")
     p.add_argument("--dashboard", action="store_true", help="serve the web dashboard from this process")
     p.add_argument("--dashboard-port", type=int, help="dashboard port (default network.dashboard.port)")
@@ -153,7 +157,11 @@ def start_dashboard(cfg, runtime: RobotRuntime, tail: LogTail, port: Optional[in
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     setup_logging(args.log_level)
-    cfg, backend = backend_from_args(args)
+    cfg = load_config(args.config_dir)
+    if args.walker:
+        cfg.sections.setdefault("behavior", {}).setdefault("walking", {})["controller"] = args.walker
+        log.info("walking controller: %s", args.walker)
+    cfg, backend = backend_from_args(args, cfg)
     info = backend.info()
     if info.missing_joints:
         log.warning("joints disabled (board missing): %s", ", ".join(info.missing_joints))
