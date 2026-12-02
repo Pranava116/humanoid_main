@@ -1,0 +1,8 @@
+/**:
+  ros__parameters:
+    robot_ip: "192.168.1.100"       # Set to your Raspberry Pi IP address
+    robot_port: 5000                # TCP server port on Raspberry Pi
+    use_degrees: true               # True: JointState in degrees; False: JointState in radians
+    reconnect_interval: 2.0         # Seconds to wait between reconnection attempts
+    socket_timeout: 2.0             # TCP connect/read timeout in seconds
+    publish_rate: 20.0              # Status update rate (Hz)
