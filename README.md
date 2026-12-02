@@ -36,13 +36,13 @@ A physical 16-DoF humanoid built from scratch: custom CAD, servo calibration, ke
 <!-- ========== PHOTOS ========== -->
 | Front view | Side view | Back view |
 |:---:|:---:|:---:|
-| ![front](media/photos/front.jpg) | ![side](media/photos/side.jpg) | ![back](media/photos/back.jpg) |
+| ![front](media/humanoid_front.jpeg) | ![side](media/humanoid_side.jpeg) | ![back](media/humanoid_back.jpeg) |
 | *[PLACEHOLDER]* | *[PLACEHOLDER]* | *[PLACEHOLDER]* |
 
 <!-- ========== CAD / ELECTRONICS ========== -->
 | CAD model | Electronics / wiring |
 |:---:|:---:|
-| ![cad](media/photos/cad.png) | ![electronics](media/photos/electronics.jpg) |
+| ![cad]() | ![electronics](media/photos/electronics.jpg) |
 | *[PLACEHOLDER: CAD render]* | *[PLACEHOLDER: Pi + PCA9685 + IMU layout]* |
 
 <!-- ========== VIDEOS ========== -->
@@ -50,7 +50,7 @@ A physical 16-DoF humanoid built from scratch: custom CAD, servo calibration, ke
 
 | Demo | Video |
 |---|---|
-| Teleoperation (80 ms latency) | **[VIDEO PLACEHOLDER]** |
+| Teleoperation (80 ms latency) | **[Watch Video](media/Teleop.mp4)** |
 | Squat | **[VIDEO PLACEHOLDER]** |
 | Gait / walking | **[VIDEO PLACEHOLDER]** |
 | IMU-based balancing | **[VIDEO PLACEHOLDER]** |
