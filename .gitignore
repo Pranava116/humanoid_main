@@ -11,3 +11,9 @@ __pycache__/
 *.swo
 *~
 .DS_Store
+
+# ROS 2 build artifacts
+build/
+install/
+log/
+
