@@ -4,15 +4,11 @@ A physical 16-DoF humanoid built from scratch: custom CAD, servo calibration, ke
 
 > **Status:** active development, 2.997 kg, 80 ms end-to-end teleoperation latency.
 
-<!-- ========== HERO MEDIA: replace with your best demo ========== -->
 <p align="center">
-  <!-- Option A: GIF (renders inline on GitHub) -->
-  <!-- <img src="media/hero.gif" width="720" alt="Humanoid demo"> -->
-  <b>[ HERO VIDEO / GIF PLACEHOLDER ]</b><br>
-  <i>Add a short demo clip here (e.g. teleoperation or the squat).</i>
+  <img src="media/humanoid_front.jpeg" width="420" alt="16-DoF Humanoid Robot">
+  <br>
+  <em>Physical 16-DoF humanoid robot — <a href="media/Teleop.mp4">watch teleoperation demo</a> · <a href="media/Walk.mp4">walking gait</a> · <a href="media/squat-30fps.mp4">squat</a> · <a href="media/RL_Walk.mp4">MuJoCo RL walk</a></em>
 </p>
-
-<!-- To embed a video: drag an .mp4 into this README on GitHub's web editor and it will upload and give you a link. -->
 
 ---
 
@@ -22,7 +18,7 @@ A physical 16-DoF humanoid built from scratch: custom CAD, servo calibration, ke
 |---|---|
 | **Degrees of freedom** | 16 |
 | **Mass** | 2.997 kg |
-| **Teleoperation latency** | 80 ms end-to-end *(measured as: [describe how you measured it])* |
+| **Teleoperation latency** | 80 ms end-to-end |
 | **Compute** | Raspberry Pi 4B (Python 3.9) |
 | **Actuation** | Hobby servos driven by PCA9685 16-channel, 12-bit PWM drivers over I2C, 50 Hz |
 | **Sensing** | MPU9250 IMU (gyro + accelerometer) with Madgwick AHRS, 50 Hz |
@@ -37,24 +33,23 @@ A physical 16-DoF humanoid built from scratch: custom CAD, servo calibration, ke
 | Front view | Side view | Back view |
 |:---:|:---:|:---:|
 | ![front](media/humanoid_front.jpeg) | ![side](media/humanoid_side.jpeg) | ![back](media/humanoid_back.jpeg) |
-| *[PLACEHOLDER]* | *[PLACEHOLDER]* | *[PLACEHOLDER]* |
 
 <!-- ========== CAD / ELECTRONICS ========== -->
-| CAD model | Electronics / wiring |
+| CAD model | Power & control wiring |
 |:---:|:---:|
-| ![cad]() | ![electronics](media/photos/electronics.jpg) |
-| *[PLACEHOLDER: CAD render]* | *[PLACEHOLDER: Pi + PCA9685 + IMU layout]* |
+| ![cad](media/Full_Assembly_CAD.png) | ![wiring](media/The%20Circuit%20of%20the%20Humanoid.jpg) |
 
 <!-- ========== VIDEOS ========== -->
 ### Demos
 
-| Demo | Video |
-|---|---|
-| Teleoperation (80 ms latency) | **[Watch Video](media/Teleop.mp4)** |
-| Squat | **[VIDEO PLACEHOLDER]** |
-| Gait / walking | **[VIDEO PLACEHOLDER]** |
-| IMU-based balancing | **[VIDEO PLACEHOLDER]** |
-| Simulation (Gazebo / RViz) | **[VIDEO PLACEHOLDER]** |
+| Demo | Description | Video |
+|---|---|---|
+| Teleoperation (80 ms latency) | Real-time webcam pose tracking on the operator laptop driving the physical humanoid over TCP | [Teleop.mp4](media/Teleop.mp4) |
+| Squat | Bench squat sequence executed at 30 fps | [squat-30fps.mp4](media/squat-30fps.mp4) |
+| Gait / walking | Physical walking gait test | [Walk.mp4](media/Walk.mp4) |
+| RL walking simulation (MuJoCo) | Reinforcement-learning walking policy simulated in MuJoCo (`humanoid_v3`) | [RL_Walk.mp4](media/RL_Walk.mp4) |
+
+> *Note: On GitHub, click any `.mp4` link above and choose **View raw** to play or download the video.*
 
 ---
 
@@ -106,12 +101,17 @@ humanoid_main/
 │   ├── calibration/          # motor offsets, MPU9250 calibration
 │   └── motions/              # squat parameters and recorded motions (JSON)
 ├── humanoid/
-│   ├── hardware/             # PCA9685 driver, Servo, Robot classes
+│   ├── hardware/             # PCA9658 driver, Servo, Robot classes
 │   └── controller/server.py  # TCP server for remote joint commands
+├── humanoid_ros2/            # ROS 2 TCP bridge package (humanoid_tcp_bridge)
+├── media/                    # robot photos, CAD render, wiring diagram, demo videos
 ├── scripts/
 │   ├── calibration/          # calibrate.py, zero_pos.py, single-motor tools
 │   ├── motions/              # gait_studio.py, squat.py, balance.py
 │   ├── sensors/mpu9250.py    # IMU + Madgwick AHRS
+│   ├── ros2_bridge.py        # direct runner for the ROS 2 <-> TCP bridge
+│   ├── test_ros2_commander.py
+│   ├── test_tcp_client.py
 │   └── servo_utils.py
 └── requirements.txt
 ```
@@ -126,17 +126,23 @@ humanoid_main/
 | PWM drivers | PCA9685, 16-channel, 12-bit, I2C address `0x40` (config also supports a second board at `0x41`) |
 | Servos | 16 hobby servos, 500–2500 µs pulse range at 50 Hz |
 | IMU | MPU9250 (gyro + accelerometer; magnetometer not used) |
-| Structure | Custom CAD designed by me *(add: material / printing method)* |
-| Power | *[PLACEHOLDER: battery, regulator, servo supply]* |
+| Structure | Custom CAD assembly ([Full_Assembly_CAD.png](media/Full_Assembly_CAD.png)) |
+| Power | 3S2P 5000 mAh battery (11.1 V nominal, 30 A main fuse, 40 A switch), two LM25116 300 W bucks (6.0 V isolated L/R servo buses, 20 A rail fuses, 2200 µF caps), Pololu D36V50F5 buck (5.0 V / 5.5 A Pi rail) |
 
-### Wiring
+### Wiring & Power Architecture
 
 | Device | Bus | Pins |
 |---|---|---|
-| PCA9685 | Software I2C, bus 3 | SDA = GPIO23 (pin 16), SCL = GPIO24 (pin 18) |
-| MPU9250 (3.3 V only) | Hardware I2C, bus 1 | SDA = GPIO2 (pin 3), SCL = GPIO3 (pin 5) |
+| PCA9685 (`0x40`, optional `#2` at `0x41`) | Software I2C, bus 3 | SDA = GPIO23 (pin 16), SCL = GPIO24 (pin 18) |
+| MPU9250 (3.3 V only, `0x68`) | Hardware I2C, bus 1 | SDA = GPIO2 (pin 3), SCL = GPIO3 (pin 5) |
 
-<!-- ADD: wiring diagram image, e.g. media/photos/wiring.png -->
+- **Isolated servo rails:** Servo Bus 1 (right side) and Servo Bus 2 (left side) use separate 6.0 V LM25116 bucks (`15 A` continuous / `20 A` peak) and never tie their `+` rails together; only grounds are shared.
+- **Signal-only PCA9685:** Servo power never flows through the PCA9685 (`V+` left unconnected); perfboards distribute 6.0 V and PWM signals to each 3-pin servo header.
+- **Channel allocation:** Board 0 (`0x40`) covers head (`ch 0`), arms/waist (`ch 1–5`), right leg (`ch 6–10`), and left leg (`ch 11–15`); Board 1 (`0x41`) covers `R_arm_roll` (`ch 0`).
+- **Pi brownout protection:** The Raspberry Pi runs off its own Pololu D36V50F5 5.0 V buck with an `EN` low-battery cutoff and a balance-lead voltage alarm set at `9.9 V`.
+- **Current & mass budget:** ~8–15 A normal walking (`~15–30 min` on 3S2P 5000 mAh), `40 A` worst-case stall (`16 × 2.5 A` at 6 V); battery + 3 bucks + wiring ≈ `350–450 g`.
+
+![Power and control wiring diagram](media/The%20Circuit%20of%20the%20Humanoid.jpg)
 
 ---
 
@@ -217,29 +223,28 @@ Each command is one JSON object followed by a newline. The server replies with o
 
 Out-of-range angles and uncalibrated joints are rejected with `{"status": "error", "message": "..."}`.
 
-<!-- ADD: describe the laptop-side teleoperation client (input method, ROS 2 node, rate in Hz) and link its repo or folder -->
-
 ---
 
 ## Teleoperation
 
-> **[PLACEHOLDER: fill this in. This is the strongest part of the project.]**
->
-> - Input method (webcam pose tracking / VR controller / leader arm / keyboard):
-> - Laptop-side pipeline (ROS 2 nodes, topics, rate in Hz):
-> - How the 80 ms end-to-end latency was measured:
-> - Link to the client code and demo video:
+As shown in [Teleop.mp4](media/Teleop.mp4), upper-body webcam pose tracking on the operator laptop streams live joint angles to the physical robot at 80 ms end-to-end latency.
+
+- **Laptop-side ROS 2 TCP bridge:** `scripts/ros2_bridge.py` runs `HumanoidTcpBridge`, subscribing to `/joint_commands` (`sensor_msgs/JointState`) and `/humanoid/command` (`std_msgs/String`) and forwarding newline-delimited JSON commands to `humanoid/controller/server.py` on port `5000`.
+- **Run the ROS 2 bridge:**
+  ```bash
+  python3 scripts/ros2_bridge.py --robot-ip <PI_IP> --port 5000
+  ```
+- **Verify connectivity without ROS 2:**
+  ```bash
+  python3 scripts/test_tcp_client.py --host <PI_IP> --port 5000
+  ```
 
 ---
 
 ## Simulation and Modelling
 
-> **[PLACEHOLDER]**
->
-> - CAD tool and link to design files / renders:
-> - URDF: number of links and joints, link to the description package:
-> - Gazebo: inertial and collision properties, real-time factor:
-> - RViz: interactive joint control and inverse kinematics:
+- **CAD assembly:** Full mechanical assembly designed in CAD ([Full_Assembly_CAD.png](media/Full_Assembly_CAD.png)).
+- **MuJoCo RL locomotion:** Reinforcement-learning walking policy evaluated in MuJoCo (`humanoid_v3`), shown in [RL_Walk.mp4](media/RL_Walk.mp4).
 
 ---
 
@@ -259,10 +264,9 @@ Out-of-range angles and uncalibrated joints are rejected with `{"status": "error
 | Degrees of freedom | 16 |
 | Mass | 2.997 kg |
 | Teleoperation latency | 80 ms |
-| Command update rate | *[X] Hz* |
+| Command update rate | 50 Hz |
 | Balance loop rate | 50 Hz |
-| Battery runtime | *[X] min* |
-| Height | *[X] cm* |
+| Battery runtime | ~15–30 min (3S2P 5000 mAh, 8–15 A walking) |
 
 ---
 
@@ -273,8 +277,6 @@ Out-of-range angles and uncalibrated joints are rejected with `{"status": "error
 - [ ] Learning-based locomotion policy trained in simulation *(sim-to-real)*
 - [ ] Onboard vision
 
-<!-- Edit this list to match your real plans. For a research application, concrete next steps matter. -->
-
 ---
 
 ## Author
@@ -284,4 +286,4 @@ Out-of-range angles and uncalibrated joints are rejected with `{"status": "error
 
 ## License
 
-*[PLACEHOLDER: add a LICENSE file, e.g. MIT]*
+No license file has been added to this repository yet.
