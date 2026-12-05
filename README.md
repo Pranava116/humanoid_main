@@ -5,9 +5,9 @@ A physical 16-DoF humanoid built from scratch: custom CAD, servo calibration, ke
 > **Status:** active development, 2.997 kg, 80 ms end-to-end teleoperation latency.
 
 <p align="center">
-  <img src="media/humanoid_front.jpeg" width="420" alt="16-DoF Humanoid Robot">
+  <img src="media/teleop.gif" width="480" alt="16-DoF Humanoid Robot Teleoperation">
   <br>
-  <em>Physical 16-DoF humanoid robot — <a href="media/Teleop.mp4">watch teleoperation demo</a> · <a href="media/Walk.mp4">walking gait</a> · <a href="media/squat-30fps.mp4">squat</a> · <a href="media/RL_Walk.mp4">MuJoCo RL walk</a></em>
+  <em>Real-time teleoperation (80 ms latency) — <a href="media/teleop.gif">teleop</a> · <a href="media/walk.gif">walking gait</a> · <a href="media/squat.gif">squat</a> · <a href="media/rl_walk.gif">MuJoCo RL walk</a></em>
 </p>
 
 ---
@@ -39,17 +39,16 @@ A physical 16-DoF humanoid built from scratch: custom CAD, servo calibration, ke
 |:---:|:---:|
 | ![cad](media/Full_Assembly_CAD.png) | ![wiring](media/The%20Circuit%20of%20the%20Humanoid.jpg) |
 
-<!-- ========== VIDEOS ========== -->
+<!-- ========== GIFS ========== -->
 ### Demos
 
-| Demo | Description | Video |
-|---|---|---|
-| Teleoperation (80 ms latency) | Real-time webcam pose tracking on the operator laptop driving the physical humanoid over TCP | [Teleop.mp4](media/Teleop.mp4) |
-| Squat | Bench squat sequence executed at 30 fps | [squat-30fps.mp4](media/squat-30fps.mp4) |
-| Gait / walking | Physical walking gait test | [Walk.mp4](media/Walk.mp4) |
-| RL walking simulation (MuJoCo) | Reinforcement-learning walking policy simulated in MuJoCo (`humanoid_v3`) | [RL_Walk.mp4](media/RL_Walk.mp4) |
+| Teleoperation (80 ms latency) | Squat |
+|:---:|:---:|
+| ![Teleoperation](media/teleop.gif) | ![Squat](media/squat.gif) |
 
-> *Note: On GitHub, click any `.mp4` link above and choose **View raw** to play or download the video.*
+| Walking gait | MuJoCo RL walk |
+|:---:|:---:|
+| ![Walking gait](media/walk.gif) | ![MuJoCo RL walk](media/rl_walk.gif) |
 
 ---
 
@@ -104,7 +103,7 @@ humanoid_main/
 │   ├── hardware/             # PCA9658 driver, Servo, Robot classes
 │   └── controller/server.py  # TCP server for remote joint commands
 ├── humanoid_ros2/            # ROS 2 TCP bridge package (humanoid_tcp_bridge)
-├── media/                    # robot photos, CAD render, wiring diagram, demo videos
+├── media/                    # robot photos, CAD render, wiring diagram, demo GIFs & videos
 ├── scripts/
 │   ├── calibration/          # calibrate.py, zero_pos.py, single-motor tools
 │   ├── motions/              # gait_studio.py, squat.py, balance.py
@@ -227,7 +226,7 @@ Out-of-range angles and uncalibrated joints are rejected with `{"status": "error
 
 ## Teleoperation
 
-As shown in [Teleop.mp4](media/Teleop.mp4), upper-body webcam pose tracking on the operator laptop streams live joint angles to the physical robot at 80 ms end-to-end latency.
+As shown in [teleop.gif](media/teleop.gif), upper-body webcam pose tracking on the operator laptop streams live joint angles to the physical robot at 80 ms end-to-end latency.
 
 - **Laptop-side ROS 2 TCP bridge:** `scripts/ros2_bridge.py` runs `HumanoidTcpBridge`, subscribing to `/joint_commands` (`sensor_msgs/JointState`) and `/humanoid/command` (`std_msgs/String`) and forwarding newline-delimited JSON commands to `humanoid/controller/server.py` on port `5000`.
 - **Run the ROS 2 bridge:**
@@ -244,7 +243,7 @@ As shown in [Teleop.mp4](media/Teleop.mp4), upper-body webcam pose tracking on t
 ## Simulation and Modelling
 
 - **CAD assembly:** Full mechanical assembly designed in CAD ([Full_Assembly_CAD.png](media/Full_Assembly_CAD.png)).
-- **MuJoCo RL locomotion:** Reinforcement-learning walking policy evaluated in MuJoCo (`humanoid_v3`), shown in [RL_Walk.mp4](media/RL_Walk.mp4).
+- **MuJoCo RL locomotion:** Reinforcement-learning walking policy evaluated in MuJoCo (`humanoid_v3`), shown in [rl_walk.gif](media/rl_walk.gif).
 
 ---
 
